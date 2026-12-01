@@ -1,0 +1,1 @@
+import{Vn as e,Xn as t,gr as n}from"./icon-UK7E9xKt.js";import{t as r}from"./ar-secondary-workspace-BpkoHPFo.js";var i=t({name:`FinanceReceipt`,__name:`index`,setup(t){return(t,i)=>(n(),e(r,{kind:`receipt`}))}});export{i as default};

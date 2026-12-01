@@ -1,1 +1,0 @@
-import{Wa as e,ha as t,wa as n}from"./sys-Nfr1rsgJ.js";import{t as r}from"./ar-secondary-workspace-B4w9UPlc.js";var i=n({name:`FinanceRevenueCost`,__name:`index`,setup(n){return(n,i)=>(e(),t(r,{kind:`revenue`}))}});export{i as default};
