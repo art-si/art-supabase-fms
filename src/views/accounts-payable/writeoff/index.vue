@@ -53,8 +53,7 @@
             />允许跨往来单位</label
           >
           <span class="ml-auto text-xs text-g-600"
-            >{{ isRedBlueRelation ? '金额按原币分别显示' : '人民币' }} · 每侧最多 200 条 ·
-            不发起银行转账</span
+            >金额按原币分别显示 · 每侧最多 200 条 · 不发起银行转账</span
           >
         </div>
       </div>
@@ -74,6 +73,64 @@
             >重新加载</ElButton
           ></template
         >
+      </ElAlert>
+      <ElAlert
+        v-if="needsRecordCheck"
+        title="上次核销结果未确认，请先核对记录"
+        type="warning"
+        :closable="false"
+        show-icon
+      >
+        <span>请核对核销记录及最新余额，再决定是否重新提交。</span>
+        <ElButton v-if="activeTab !== 'history'" link type="primary" @click="activeTab = 'history'"
+          >查看核销记录</ElButton
+        >
+        <ElButton
+          v-else
+          link
+          type="primary"
+          :disabled="loading || !!loadError"
+          @click="needsRecordCheck = false"
+          >已核对，重新选择</ElButton
+        >
+      </ElAlert>
+      <ElAlert
+        v-if="isReceivableRelation && workspace.blockedSources?.length && !loadError"
+        :title="`${workspace.blockedSources.length} 条来源暂不可核销`"
+        type="warning"
+        :closable="false"
+        show-icon
+      >
+        <ElScrollbar max-height="120px">
+          <ul class="space-y-1">
+            <li
+              v-for="source in workspace.blockedSources"
+              :key="`${source.sourceType}-${source.id}`"
+            >
+              <RouterLink
+                v-if="
+                  source.documentId &&
+                  hasAuth(
+                    source.sourceType === 'receivable'
+                      ? 'FinanceFinancialReceivable:View'
+                      : 'FinancePurchasePayable:View'
+                  )
+                "
+                :to="{
+                  path:
+                    source.sourceType === 'receivable'
+                      ? financePaths.financialReceivable
+                      : financePaths.financialPayable,
+                  query: { recordId: source.documentId }
+                }"
+                class="text-theme"
+                >{{ source.documentNo }}</RouterLink
+              >
+              <span v-else>{{ source.documentNo }}</span>
+              <span class="ml-2">{{ source.balanceMessage }}</span>
+            </li>
+          </ul>
+        </ElScrollbar>
       </ElAlert>
       <div class="payable-writeoff-page__workspace">
         <ArtSectionCard
@@ -121,7 +178,7 @@
           :subtitle="
             isRedBlueRelation
               ? '红字按正数余量核销；同币按账套分别等额，异币请逐对明确双方原币金额。'
-              : '选择双方明细并填写本次金额；主辅方合计必须相等。'
+              : '同币核销时，双方在同一账套内的金额合计须相等。跨币核销时，每侧各选一条，分别填写原币金额。'
           "
           :loading="loading && !loaded && !loadError"
           :error="loaded ? '' : loadError"
@@ -132,7 +189,7 @@
               v-model="filter.relation"
               :options="relationOptions"
               aria-label="核销关系"
-              :disabled="loading || busy"
+              :disabled="loading || busy || needsRecordCheck"
             />
           </template>
           <ElTabs v-model="activeTab">
@@ -144,6 +201,7 @@
                   :loading="busy"
                   :disabled="
                     loading ||
+                    needsRecordCheck ||
                     !!loadError ||
                     !primarySelection.length ||
                     !secondarySelection.length ||
@@ -156,6 +214,7 @@
                   v-auth="'FinancePayableWriteoff:AutoWriteoff'"
                   :disabled="
                     busy ||
+                    needsRecordCheck ||
                     loading ||
                     !!loadError ||
                     (isReceivableRelation && !hasAuth('FinanceReceiptWriteoff:Writeoff'))
@@ -358,6 +417,7 @@
   import ReferenceEditor from '@/components/business/payable-reference-workspace/modules/reference-editor.vue'
   import PayableAutomaticWriteoff from '@/components/business/payable-automatic-writeoff/index.vue'
   import {
+    UnconfirmedPayableWriteoffError,
     fetchPayableWriteoffWorkspace,
     executePayableWriteoff,
     reversePayableWriteoff,
@@ -377,14 +437,15 @@
   } from '@/api/payable-reference'
   import { payableMatchFields, payableMatchOperators } from '@/utils/finance/payable-match'
   import {
-    allocateWriteoffAmounts,
+    allocatePayableBookAmounts,
+    payableWriteoffMoneyFields,
+    payableWriteoffMoneyValues,
     preferredPayableWriteoffScheme,
-    allocatePayableRedBlueAmounts,
     formatPayableCurrencyTotals,
     formatPayableExchangeDifference
   } from '@/utils/finance/payable-writeoff'
   import { useDictionaryOptions } from '@/hooks/core/useDictionaryOptions'
-  import { formatCurrencyValue } from '@/utils/ui/format'
+  import { formatCurrencyValue, formatSensitiveCurrencyValue } from '@/utils/ui/format'
   import { handleSelectableTreeKeydown } from '@/utils/ui/selection-tree-keyboard'
   import { notifyFriendlyError, useArtFeedback } from '@/hooks/core/useArtFeedback'
   import { useArtOverlaySession } from '@/hooks/core/useArtOverlay'
@@ -447,6 +508,7 @@
   const loading = ref(false)
   const loaded = ref(false)
   const loadError = ref('')
+  const needsRecordCheck = ref(false)
   const busy = ref(false)
   const automaticDialog = ref<InstanceType<typeof PayableAutomaticWriteoff>>()
   let version = 0
@@ -523,9 +585,6 @@
   const voucherRows = computed(() =>
     historyRows.value.filter((row) => row.needsVoucher && row.status === 'active' && row.documentNo)
   )
-  const total = (rows: PayableWriteoffCandidate[]) =>
-    rows.reduce((sum, row) => sum + Number(row.writeoffAmount ?? row.availableAmount), 0)
-  const primaryTotal = computed(() => total(primarySelection.value))
   const primarySelectedSummary = computed(() =>
     formatPayableCurrencyTotals(
       primarySelection.value,
@@ -633,7 +692,7 @@
     {
       type: 'selection',
       width: 44,
-      selectable: () => !loading.value && !busy.value && !loadError.value
+      selectable: () => !loading.value && !busy.value && !loadError.value && !needsRecordCheck.value
     },
     { prop: 'documentNo', label: '单据编号', minWidth: 190 },
     ...(isReceivableRelation.value ? [{ prop: 'lineNo', label: '行号', width: 85 }] : []),
@@ -642,31 +701,27 @@
     { prop: 'documentTypeName', label: '单据类型', minWidth: 150 },
     { prop: 'purposeName', label: '业务用途', minWidth: 130 },
     { prop: 'currencyCode', label: '币种', width: 95 },
-    ...(isRedBlueRelation.value
-      ? [
-          { prop: 'accountSetName', label: '核算账套', minWidth: 170 },
-          { prop: 'exchangeRate', label: '原单记账汇率', width: 145 }
-        ]
-      : []),
+    { prop: 'accountSetName', label: '核算账套', minWidth: 170 },
+    { prop: 'exchangeRate', label: '原单记账汇率', width: 145 },
     { prop: 'projectName', label: '项目名称', minWidth: 170 },
     { prop: 'sourceDocumentNo', label: '源单据号', minWidth: 190 },
     {
       prop: 'amount',
-      label: isRedBlueRelation.value ? '单据金额(原币)' : '单据金额(元)',
+      label: '单据金额(原币)',
       width: 150,
       align: 'right',
       formatter: (row) => formatCurrencyValue(row.amount, row.currencyCode || 'CNY')
     },
     {
       prop: 'availableAmount',
-      label: isRedBlueRelation.value ? '允许核销金额(原币)' : '允许核销金额(元)',
+      label: '允许核销金额(原币)',
       width: 170,
       align: 'right',
       formatter: (row) => formatCurrencyValue(row.availableAmount, row.currencyCode || 'CNY')
     },
     {
       prop: 'writeoffAmount',
-      label: isRedBlueRelation.value ? '本次核销金额(原币)' : '本次核销金额(元)',
+      label: '本次核销金额(原币)',
       width: 170,
       fixed: 'right',
       formatter: (row) => (
@@ -683,6 +738,22 @@
       )
     }
   ])
+  const secondaryAmountField = computed(
+    () => payableWriteoffMoneyFields(filter.value.relation).secondaryAmount
+  )
+  function formatSecondaryMoney(row: PayableWriteoffRecord, value: unknown): string {
+    return formatSensitiveCurrencyValue(
+      value,
+      row.secondaryCurrencyCode || row.currencyCode || 'CNY'
+    )
+  }
+  function formatSecondaryFace(row: PayableWriteoffRecord): string {
+    const { secondaryAmount } = payableWriteoffMoneyValues(
+      row,
+      row.relation ?? filter.value.relation
+    )
+    return formatSecondaryMoney(row, secondaryAmount)
+  }
   const historyColumns = computed<ColumnOption<PayableWriteoffRecord>[]>(() => [
     {
       prop: 'recordNo',
@@ -694,7 +765,7 @@
     },
     {
       prop: 'amount',
-      label: isRedBlueRelation.value ? '主方核销金额(原币)' : '核销金额(元)',
+      label: '主方核销金额(原币)',
       width: 150,
       align: 'right',
       formatter: (row) => formatCurrencyValue(row.amount, row.currencyCode || 'CNY')
@@ -728,36 +799,29 @@
         )
     },
     {
-      prop: isRedBlueRelation.value
-        ? 'creditAmount'
-        : isReceivableRelation.value
-          ? 'receivableAmount'
-          : 'paymentAmount',
-      label: isRedBlueRelation.value
-        ? '辅方核销金额(原币)'
-        : isReceivableRelation.value
-          ? '应收抵销金额(元)'
-          : isRefundRelation.value
-            ? '核销现金本金(元)'
-            : '实付分摊金额(元)',
+      prop: secondaryAmountField.value,
+      label: '辅方核销金额(原币)',
       width: 175,
       align: 'right',
-      formatter: (row) =>
-        formatCurrencyValue(
-          isRedBlueRelation.value
-            ? (row.creditAmount ?? row.amount)
-            : isReceivableRelation.value
-              ? (row.receivableAmount ?? row.amount)
-              : (row.paymentAmount ?? row.amount),
-          row.secondaryCurrencyCode || row.currencyCode || 'CNY'
-        )
+      formatter: formatSecondaryFace
     },
+    ...(filter.value.relation === 'payable_payment'
+      ? [
+          {
+            prop: 'paymentAmount',
+            label: '实付分摊金额(原币)',
+            width: 175,
+            align: 'right' as const,
+            formatter: (row: PayableWriteoffRecord) => formatSecondaryMoney(row, row.paymentAmount)
+          }
+        ]
+      : []),
     {
       prop: 'cashDiscountAmount',
-      label: '现金折扣金额(元)',
+      label: '现金折扣金额(原币)',
       width: 175,
       align: 'right',
-      formatter: (row) => formatCurrencyValue(row.cashDiscountAmount ?? 0)
+      formatter: (row) => formatSecondaryMoney(row, row.cashDiscountAmount)
     },
     ...(isRedBlueRelation.value
       ? [
@@ -935,37 +999,28 @@
       : []),
     {
       key: 'amount',
-      label: '核销金额(元)',
+      label: '主方核销金额(原币)',
       value: (row: PayableWriteoffRecord) =>
         formatCurrencyValue(row.amount, row.currencyCode || 'CNY')
     },
     {
-      key: isRedBlueRelation.value
-        ? 'creditAmount'
-        : isReceivableRelation.value
-          ? 'receivableAmount'
-          : 'paymentAmount',
-      label: isRedBlueRelation.value
-        ? '辅方原币金额'
-        : isReceivableRelation.value
-          ? '应收抵销金额(元)'
-          : isRefundRelation.value
-            ? '核销现金本金(元)'
-            : '实付分摊金额(元)',
-      value: (row: PayableWriteoffRecord) =>
-        formatCurrencyValue(
-          isRedBlueRelation.value
-            ? (row.creditAmount ?? row.amount)
-            : isReceivableRelation.value
-              ? (row.receivableAmount ?? row.amount)
-              : (row.paymentAmount ?? row.amount),
-          row.secondaryCurrencyCode || row.currencyCode || 'CNY'
-        )
+      key: secondaryAmountField.value,
+      label: '辅方核销金额(原币)',
+      value: formatSecondaryFace
     },
+    ...(filter.value.relation === 'payable_payment'
+      ? [
+          {
+            key: 'paymentAmount',
+            label: '实付分摊金额(原币)',
+            value: (row: PayableWriteoffRecord) => formatSecondaryMoney(row, row.paymentAmount)
+          }
+        ]
+      : []),
     {
       key: 'cashDiscountAmount',
-      label: '现金折扣金额(元)',
-      value: (row: PayableWriteoffRecord) => formatCurrencyValue(row.cashDiscountAmount ?? 0)
+      label: '现金折扣金额(原币)',
+      value: (row: PayableWriteoffRecord) => formatSecondaryMoney(row, row.cashDiscountAmount)
     },
     ...(isRedBlueRelation.value
       ? [
@@ -1095,7 +1150,8 @@
     })
   }
   async function execute(): Promise<void> {
-    if (busy.value || loading.value || loadError.value) return
+    if (busy.value || loading.value || loadError.value || needsRecordCheck.value) return
+    const selectionVersion = version
     if (
       uniq([...primarySelection.value, ...secondarySelection.value].map((row) => row.tenantId))
         .length > 1
@@ -1109,40 +1165,51 @@
     }
     let items: PayableManualWriteoffItem[]
     try {
-      const pairs = isRedBlueRelation.value
-        ? []
-        : allocateWriteoffAmounts(primarySelection.value, secondarySelection.value)
-      items = isRedBlueRelation.value
-        ? allocatePayableRedBlueAmounts(primarySelection.value, secondarySelection.value).map(
-            (pair) => ({
-              relation: 'payable_red_blue',
-              payableId: pair.primaryId,
-              creditPayableId: pair.secondaryId,
-              amount: pair.amount,
-              creditAmount: pair.creditAmount,
-              allowCrossParty: allowCrossParty.value
-            })
-          )
-        : isReceivableRelation.value
-          ? pairs.map((pair) => ({
-              relation: 'payable_receivable',
-              payableId: pair.primaryId,
-              receivableLineId: pair.secondaryId,
-              amount: pair.amount,
-              allowCrossParty: allowCrossParty.value
-            }))
-          : isRefundRelation.value
-            ? pairs.map((pair) => ({
-                relation: 'payment_refund',
-                paymentLineId: pair.primaryId,
-                refundLineId: pair.secondaryId,
-                amount: pair.amount
-              }))
-            : pairs.map((pair) => ({
-                payableId: pair.primaryId,
-                paymentLineId: pair.secondaryId,
-                amount: pair.amount
-              }))
+      const relation = filter.value.relation
+      const pairs = allocatePayableBookAmounts(
+        primarySelection.value,
+        secondarySelection.value,
+        relation
+      )
+      items = pairs.map(
+        ({ primaryId, secondaryId, amount, secondaryAmount }): PayableManualWriteoffItem => {
+          switch (relation) {
+            case 'payable_payment':
+              return {
+                payableId: primaryId,
+                paymentLineId: secondaryId,
+                amount,
+                paymentFaceAmount: secondaryAmount
+              }
+            case 'payment_refund':
+              return {
+                relation,
+                paymentLineId: primaryId,
+                refundLineId: secondaryId,
+                amount,
+                refundAmount: secondaryAmount
+              }
+            case 'payable_receivable':
+              return {
+                relation,
+                payableId: primaryId,
+                receivableLineId: secondaryId,
+                amount,
+                receivableAmount: secondaryAmount,
+                allowCrossParty: allowCrossParty.value
+              }
+            case 'payable_red_blue':
+              return {
+                relation,
+                payableId: primaryId,
+                creditPayableId: secondaryId,
+                amount,
+                creditAmount: secondaryAmount,
+                allowCrossParty: allowCrossParty.value
+              }
+          }
+        }
+      )
     } catch (error) {
       notifyFriendlyError(error, '双方金额不正确，请调整后重试')
       return
@@ -1151,12 +1218,20 @@
       await confirm(
         isRedBlueRelation.value
           ? `主方 ${primarySelectedSummary.value}，辅方 ${secondarySelectedSummary.value}。按双方原记账汇率核销，汇兑差额计入损益，执行后扣减双方余额。`
-          : `本次核销 ${formatCurrencyValue(primaryTotal.value)}，执行后扣减双方未核销余额。`,
+          : `主方 ${primarySelectedSummary.value}，辅方 ${secondarySelectedSummary.value}。执行后按双方原币金额扣减未核销余额。`,
         { title: '核销确认', confirmButtonText: '执行核销' }
       )
     } catch {
       return
     }
+    if (
+      selectionVersion !== version ||
+      busy.value ||
+      needsRecordCheck.value ||
+      !hasAuth('FinancePayableWriteoff:Writeoff') ||
+      (isReceivableRelation.value && !hasAuth('FinanceReceiptWriteoff:Writeoff'))
+    )
+      return
     busy.value = true
     try {
       await executePayableWriteoff(
@@ -1165,10 +1240,18 @@
         filter.value.writeoffDate,
         `手工${relationTitle.value}`
       )
+      if (selectionVersion !== version) return
       ElMessage.success(`${relationTitle.value}已完成`)
       await load()
     } catch (error) {
-      notifyFriendlyError(error, '核销未完成，请重新查询核对余额')
+      if (selectionVersion !== version) return
+      if (error instanceof UnconfirmedPayableWriteoffError) {
+        needsRecordCheck.value = true
+        clearSelections()
+        await load()
+      } else {
+        notifyFriendlyError(error, '核销未完成，请重新查询核对余额')
+      }
     } finally {
       busy.value = false
     }
@@ -1213,12 +1296,13 @@
       busy.value = false
     }
   }
-  watch([selectedParty, onlyAvailable, allowCrossParty], () => {
+  function clearSelections(): void {
     primarySelection.value = []
     secondarySelection.value = []
     primaryTable.value?.elTableRef?.clearSelection()
     secondaryTable.value?.elTableRef?.clearSelection()
-  })
+  }
+  watch([selectedParty, onlyAvailable, allowCrossParty], clearSelections)
   watch(
     () => filter.value.relation,
     () => {
@@ -1252,6 +1336,7 @@
   watch(
     () => tenantScope.revision,
     () => {
+      needsRecordCheck.value = false
       resetSchemeManager()
       void schemeDialog.value?.handleClose(true)
       workspace.value = { primary: [], secondary: [], history: [], schemes: [] }

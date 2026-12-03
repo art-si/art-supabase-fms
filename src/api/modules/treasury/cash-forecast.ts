@@ -84,6 +84,11 @@ export async function fetchCashForecastOverview(): Promise<Api.Fms.CashForecastO
 
   return {
     generatedAt: new Date().toISOString(),
+    hasRecords:
+      (accountOverview.data?.accountCount ?? 0) > 0 ||
+      ledger.data.length > 0 ||
+      customerStatements.data.length > 0 ||
+      carrierStatements.data.length > 0,
     availableBalance,
     receivableOutstanding,
     payableOutstanding,

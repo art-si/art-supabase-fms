@@ -3632,6 +3632,7 @@ declare global {
 
       interface CashForecastOverview {
         generatedAt: string
+        hasRecords: boolean
         availableBalance?: number
         receivableOutstanding?: number
         payableOutstanding?: number
