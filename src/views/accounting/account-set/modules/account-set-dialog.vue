@@ -14,6 +14,7 @@
       :span="12"
       :gutter="20"
       label-width="116px"
+      tenant-scope-mode="manual"
     />
   </ArtDialog>
 </template>
