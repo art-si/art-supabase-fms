@@ -1,1 +1,0 @@
-import{ta as e}from"./icon-tfb1Rr7G.js";import{kn as t}from"./sys-Ds-FA63z.js";var n=t(function(t,n,r){e(t,r,n)});export{n as t};

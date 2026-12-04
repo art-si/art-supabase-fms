@@ -1,0 +1,1 @@
+import{Vn as e,Xn as t,gr as n}from"./icon-tfb1Rr7G.js";import{t as r}from"./receivable-workspace-Ca83fnz1.js";var i=t({name:`FinanceFinancialReceivable`,__name:`index`,setup(t){return(t,i)=>(n(),e(r,{kind:`financial`}))}});export{i as default};

@@ -1,1 +1,0 @@
-import{Vn as e,Xn as t,gr as n}from"./icon-tfb1Rr7G.js";import{t as r}from"./receivable-workspace-BWe4G1BB.js";var i=t({name:`FinanceEstimatedReceivable`,__name:`index`,setup(t){return(t,i)=>(n(),e(r,{kind:`estimate`}))}});export{i as default};
