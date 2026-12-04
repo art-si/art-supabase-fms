@@ -1,0 +1,1 @@
+import{Jn as e,mr as t,zn as n}from"./icon-va75nU7R.js";import{t as r}from"./ar-secondary-workspace-CbzQMHUd.js";var i=e({name:`FinanceRevenueCost`,__name:`index`,setup(e){return(e,i)=>(t(),n(r,{kind:`revenue`}))}});export{i as default};
